@@ -1,0 +1,66 @@
+name: Verify Typefully connection
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify account and published LinkedIn posts
+        env:
+          TYPEFULLY_API_KEY: ${{ secrets.TYPEFULLY_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, sys
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlparse, urlencode
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *a, **k):
+                  raise RuntimeError('Unexpected API redirect')
+          opener = build_opener(NoRedirect())
+          key = os.environ.get('TYPEFULLY_API_KEY')
+          if not key:
+              sys.exit('Repository secret missing')
+          def fetch(path, params=None):
+              uri = 'https://api.typefully.com/v2' + path
+              if params: uri += '?' + urlencode(params)
+              req = Request(uri, headers={'Authorization': 'Bearer ' + key, 'Accept': 'application/json'}, method='GET')
+              try:
+                  with opener.open(req, timeout=20) as response:
+                      return json.load(response)
+              except HTTPError as e:
+                  sys.exit('Typefully returned HTTP ' + str(e.code))
+              except (URLError, ValueError):
+                  sys.exit('Typefully API unavailable or invalid response')
+          fetch('/me')
+          print('Authentication confirmed')
+          social = fetch('/social-sets', {'limit': 50})
+          matches = []
+          for row in social.get('results', []):
+              sid = int(row['id'])
+              profile = (fetch(f'/social-sets/{sid}/').get('platforms') or {}).get('linkedin') or {}
+              parsed = urlparse(profile.get('profile_url') or '')
+              if (parsed.hostname in ('linkedin.com', 'www.linkedin.com') and parsed.path.rstrip('/').lower() == '/in/neiloconnell') or (not profile.get('profile_url') and (profile.get('username') or '').lower().strip('/@') == 'neiloconnell'):
+                  matches.append(sid)
+          if len(matches) != 1:
+              sys.exit('Could not uniquely verify the expected LinkedIn profile; no posts copied')
+          print('Verified Neil OConnell LinkedIn profile')
+          sid = matches[0]
+          posts = fetch(f'/social-sets/{sid}/drafts', {'status': 'published', 'order_by': '-published_at', 'limit': 50})
+          valid = []
+          for p in posts.get('results', []):
+              url = urlparse(p.get('linkedin_published_url') or '')
+              if p.get('status') == 'published' and p.get('linkedin_post_published_at') and url.scheme == 'https' and url.hostname in ('linkedin.com', 'www.linkedin.com') and url.path.startswith(('/feed/update/urn:li:', '/posts/', '/pulse/')):
+                  valid.append(p)
+          print(f'Found {len(valid)} published LinkedIn posts in the latest page')
+          if not valid:
+              sys.exit('No eligible published posts in latest page; nothing copied')
+          detail = fetch(f'/social-sets/{sid}/drafts/{int(valid[0]["id"])}')
+          linkedin = (detail.get('platforms') or {}).get('linkedin') or {}
+          if not detail.get('linkedin_published_url') or not linkedin.get('posts'):
+              sys.exit('Published LinkedIn body not available; nothing copied')
+          print('Published LinkedIn content and URL available. Read-only test passed; no data saved or deployed.')
+          PY
