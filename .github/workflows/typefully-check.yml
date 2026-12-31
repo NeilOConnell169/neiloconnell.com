@@ -30,11 +30,14 @@ jobs:
               req = Request(uri, headers={'Authorization': 'Bearer ' + key, 'Accept': 'application/json'}, method='GET')
               try:
                   with opener.open(req, timeout=20) as response:
-                      return json.load(response)
+                      try:
+                          return json.load(response)
+                      except ValueError:
+                          sys.exit('Typefully returned non-JSON; HTTP ' + str(response.status) + '; content type ' + response.headers.get_content_type())
               except HTTPError as e:
                   sys.exit('Typefully returned HTTP ' + str(e.code))
-              except (URLError, ValueError):
-                  sys.exit('Typefully API unavailable or invalid response')
+              except URLError as e:
+                  sys.exit('Typefully network connection failed: ' + type(e.reason).__name__ + '; errno=' + str(getattr(e.reason, 'errno', None)))
           fetch('/me')
           print('Authentication confirmed')
           social = fetch('/social-sets', {'limit': 50})
