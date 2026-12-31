@@ -21,7 +21,10 @@ jobs:
               def redirect_request(self, *a, **k):
                   raise RuntimeError('Unexpected API redirect')
           opener = build_opener(NoRedirect())
-          key = os.environ.get('TYPEFULLY_API_KEY')
+          key = os.environ.get('TYPEFULLY_API_KEY', '').strip()
+          if key.startswith('Bearer '): key = key[7:].strip()
+          if any(ord(ch) < 33 or ord(ch) > 126 for ch in key):
+              sys.exit('Secret has extra non-token characters. Copy only the Typefully API key into the GitHub secret.')
           if not key:
               sys.exit('Repository secret missing')
           def fetch(path, params=None):
